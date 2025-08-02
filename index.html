@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>공감 글쓰기 평가 사이트</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.development.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // 이곳에 복사한 React 코드를 붙여넣으세요.
+        // --- React Code Start ---
+        import React, { useState, useEffect, createContext, useContext } from 'react';
+        import { initializeApp } from 'firebase/app';
+        import { getAuth, signInWithCustomToken, onAuthStateChanged, signInAnonymously } from 'firebase/auth';
+        import { getFirestore, doc, getDoc, collection, onSnapshot, query, addDoc, updateDoc } from 'firebase/firestore';
+
+        const AuthContext = createContext();
+
+        const App = () => {
+            const firebaseConfig = {
+                apiKey: "AIzaSyCqyCcs2R2e7AegGjvFAwG98wlamtbHvZY",
+                authDomain: "bard-frontend.firebaseapp.com",
+                projectId: "bard-frontend",
+                storageBucket: "bard-frontend.firebasestorage.app",
+                messagingSenderId: "175205271074",
+                appId: "1:175205271074:web:2b7bd4d34d33bf38e6ec7b"
+            };
+            const initialAuthToken = null; // 외부 환경에서는 토큰이 자동 제공되지 않으므로 null로 설정
+            const appId = 'default-app-id';
+
+            const [firebaseApp, setFirebaseApp] = useState(null);
+            const [auth, setAuth] = useState(null);
+            const [db, setDb] = useState(null);
+            const [isAuthReady, setIsAuthReady] = useState(false);
+            const [user, setUser] = useState(null);
+            const [error, setError] = useState(null);
+            const [isTeacher, setIsTeacher] = useState(false);
+            const [view, setView] = useState('login');
+
+            const TEACHER_UID = 'teacher-12345';
+
+            useEffect(() => {
+                try {
+                    const app = initializeApp(firebaseConfig);
+                    const authInstance = getAuth(app);
+                    const firestoreInstance = getFirestore(app);
+
+                    setFirebaseApp(app);
+                    setAuth(authInstance);
+                    setDb(firestoreInstance);
+
+                    const unsubscribeAuth = onAuthStateChanged(authInstance, async (currentUser) => {
+                        if (currentUser) {
+                            setUser(currentUser);
+                        } else {
+                            setUser(null);
+                        }
+                        setIsAuthReady(true);
+                    });
+
+                    const signIn = async () => {
+                        try {
+                             if (initialAuthToken) {
+                                 await signInWithCustomToken(authInstance, initialAuthToken);
+                             } else {
+                                 await signInAnonymously(authInstance);
+                             }
+                        } catch (error) {
+                            console.error("Error signing in:", error);
+                            setError("인증 오류가 발생했습니다. 콘솔을 확인해주세요.");
+                        }
+                    };
+                    signIn();
+
+                    return () => unsubscribeAuth();
+                } catch (error) {
+                    console.error("Firebase initialization failed:", error);
+                    setError("Firebase 초기화에 실패했습니다. 콘솔을 확인해주세요.");
+                }
+            }, []); // 의존성 배열을 비워 한 번만 실행되도록 수정
+
+            const handleLoginAsTeacher = () => {
+                setUser({ uid: TEACHER_UID, displayName: '선생님' });
+                setIsTeacher(true);
+                setView('dashboard');
+            };
+
+            const handleLoginAsStudent = (studentName) => {
+                if (!studentName.trim()) return;
+                const studentUid = crypto.randomUUID();
+                setUser({ uid: studentUid, displayName: studentName });
+                setIsTeacher(false);
+                setView('dashboard');
+            };
+
+            const handleLogout = () => {
+                setUser(null);
+                setIsTeacher(false);
+                setView('login');
+            };
+
+            const AppContainer = () => {
+                if (error) {
+                    return (
+                        <div className="flex items-center justify-center min-h-screen bg-gray-100 p-4">
+                            <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg shadow-md" role="alert">
+                                <strong className="font-bold">오류:</strong>
+                                <span className="block sm:inline ml-2">{error}</span>
+                            </div>
+                        </div>
+                    );
+                }
+
+                if (!isAuthReady) {
+                    return (
+                        <div className="flex items-center justify-center min-h-screen bg-gray-100">
+                            <p>로딩 중...</p>
+                        </div>
+                    );
+                }
+
+                return (
+                    <AuthContext.Provider value={{ user, isTeacher, auth, db, appId, handleLogout }}>
+                        <div className="min-h-screen bg-gray-100 p-8 font-inter">
+                            {view === 'login' && <LoginPage onTeacherLogin={handleLoginAsTeacher} onStudentLogin={handleLoginAsStudent} />}
+                            {view === 'dashboard' && isTeacher && <TeacherDashboard />}
+                            {view === 'dashboard' && !isTeacher && <StudentDashboard />}
+                        </div>
+                    </AuthContext.Provider>
+                );
+            };
+
+            return <AppContainer />;
+        };
+
+        const LoginPage = ({ onTeacherLogin, onStudentLogin }) => {
+            const [studentName, setStudentName] = useState('');
+            return (
+                <div className="max-w-md mx-auto bg-white p-8 rounded-xl shadow-lg mt-10">
+                    <h1 className="text-3xl font-bold text-center text-gray-800 mb-6">로그인</h1>
+                    <div className="space-y-4">
+                        <button
+                            onClick={onTeacherLogin}
+                            className="w-full bg-blue-500 text-white font-bold py-3 px-4 rounded-lg shadow-md hover:bg-blue-600 transition-colors"
+                        >
+                            교사로 로그인
+                        </button>
+                        <div className="text-center text-gray-600 font-semibold my-4">또는</div>
+                        <div>
+                            <input
+                                type="text"
+                                value={studentName}
+                                onChange={(e) => setStudentName(e.target.value)}
+                                placeholder="학생 이름 입력"
+                                className="w-full p-3 rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-400"
+                            />
+                            <button
+                                onClick={() => onStudentLogin(studentName)}
+                                className="w-full mt-2 bg-green-500 text-white font-bold py-3 px-4 rounded-lg shadow-md hover:bg-green-600 transition-colors"
+                            >
+                                학생으로 로그인
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const TeacherDashboard = () => {
+            const { user, db, appId, handleLogout } = useContext(AuthContext);
+            const [promptTitle, setPromptTitle] = useState('');
+            const [promptContent, setPromptContent] = useState('');
+            const [prompts, setPrompts] = useState([]);
+            const [responses, setResponses] = useState([]);
+            const [selectedPrompt, setSelectedPrompt] = useState(null);
+
+            useEffect(() => {
+                if (!db) return;
+                const promptsRef = collection(db, `/artifacts/${appId}/public/data/prompts`);
+                const unsubscribePrompts = onSnapshot(promptsRef, (querySnapshot) => {
+                    const promptList = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    setPrompts(promptList);
+                    if (promptList.length > 0 && !selectedPrompt) {
+                        setSelectedPrompt(promptList[0]);
+                    }
+                });
+
+                const responsesRef = collection(db, `/artifacts/${appId}/public/data/responses`);
+                const unsubscribeResponses = onSnapshot(responsesRef, (querySnapshot) => {
+                    const responseList = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    setResponses(responseList);
+                });
+
+                return () => {
+                    unsubscribePrompts();
+                    unsubscribeResponses();
+                };
+            }, [db, appId, selectedPrompt]);
+
+            const handleAddPrompt = async (e) => {
+                e.preventDefault();
+                if (!promptTitle.trim() || !promptContent.trim()) return;
+
+                try {
+                    const promptsRef = collection(db, `/artifacts/${appId}/public/data/prompts`);
+                    await addDoc(promptsRef, {
+                        title: promptTitle,
+                        content: promptContent,
+                        date: new Date().getTime(),
+                    });
+                    setPromptTitle('');
+                    setPromptContent('');
+                } catch (error) {
+                    console.error("Error adding prompt:", error);
+                }
+            };
+
+            const getResponsesForPrompt = (promptId) => {
+                return responses.filter(response => response.promptId === promptId);
+            };
+
+            return (
+                <div className="max-w-6xl mx-auto bg-white p-8 rounded-xl shadow-lg">
+                    <div className="flex justify-between items-center mb-6">
+                        <h1 className="text-3xl font-bold text-gray-800">교사 대시보드</h1>
+                        <button
+                            onClick={handleLogout}
+                            className="bg-red-500 text-white font-bold py-2 px-4 rounded-lg hover:bg-red-600 transition-colors"
+                        >
+                            로그아웃
+                        </button>
+                    </div>
+
+                    <div className="border p-6 rounded-lg bg-gray-50 mb-8">
+                        <h2 className="text-2xl font-bold text-gray-700 mb-4">새로운 글감 추가</h2>
+                        <form onSubmit={handleAddPrompt} className="space-y-4">
+                            <input
+                                type="text"
+                                value={promptTitle}
+                                onChange={(e) => setPromptTitle(e.target.value)}
+                                placeholder="글감 제목"
+                                className="w-full p-3 rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-400"
+                                required
+                            />
+                            <textarea
+                                value={promptContent}
+                                onChange={(e) => setPromptContent(e.target.value)}
+                                placeholder="글감 내용"
+                                rows="4"
+                                className="w-full p-3 rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-400"
+                                required
+                            ></textarea>
+                            <button
+                                type="submit"
+                                className="w-full bg-green-500 text-white font-bold py-3 px-4 rounded-lg shadow-md hover:bg-green-600 transition-colors"
+                            >
+                                글감 추가
+                            </button>
+                        </form>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                        <div>
+                            <h2 className="text-2xl font-bold text-gray-700 mb-4">글감 목록</h2>
+                            <div className="bg-gray-50 p-4 rounded-lg space-y-2">
+                                {prompts.map(prompt => (
+                                    <button
+                                        key={prompt.id}
+                                        onClick={() => setSelectedPrompt(prompt)}
+                                        className={`w-full text-left p-3 rounded-lg transition-colors ${
+                                            selectedPrompt?.id === prompt.id ? 'bg-blue-200' : 'bg-white hover:bg-gray-100'
+                                        }`}
+                                    >
+                                        <span className="font-semibold">{prompt.title}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div>
+                            <h2 className="text-2xl font-bold text-gray-700 mb-4">학생 응답</h2>
+                            {selectedPrompt ? (
+                                <div className="space-y-6">
+                                    <div className="bg-blue-500 text-white p-4 rounded-lg shadow-md">
+                                        <h3 className="text-xl font-bold">{selectedPrompt.title}</h3>
+                                        <p className="mt-2 text-sm">{selectedPrompt.content}</p>
+                                    </div>
+                                    <div className="space-y-4">
+                                        {getResponsesForPrompt(selectedPrompt.id).map(response => (
+                                            <div key={response.id} className="bg-white p-4 rounded-lg shadow-sm border-l-4 border-gray-400">
+                                                <div className="flex justify-between items-start">
+                                                    <div className="font-semibold text-lg text-gray-800">{response.studentName}</div>
+                                                    <div className="text-sm text-gray-500">{new Date(response.date).toLocaleString()}</div>
+                                                </div>
+                                                <p className="mt-2 text-gray-700">{response.text}</p>
+                                                {response.evaluation && (
+                                                    <div className="mt-4 p-3 bg-gray-100 rounded-lg">
+                                                        <h4 className="font-bold text-gray-800">AI 평가</h4>
+                                                        <div className="mt-1">
+                                                            <span className="font-semibold">공감 점수:</span> <span className="text-blue-600 font-bold">{response.evaluation.score} / 10</span>
+                                                        </div>
+                                                        <p className="mt-1 text-sm text-gray-600">{response.evaluation.comment}</p>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            ) : (
+                                <p className="text-gray-500">글감을 선택해주세요.</p>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const StudentDashboard = () => {
+            const { user, db, appId, handleLogout } = useContext(AuthContext);
+            const [prompts, setPrompts] = useState([]);
+            const [currentPrompt, setCurrentPrompt] = useState(null);
+            const [responseText, setResponseText] = useState('');
+            const [myResponse, setMyResponse] = useState(null);
+            const [isLoading, setIsLoading] = useState(false);
+
+            useEffect(() => {
+                if (!db) return;
+                const promptsRef = collection(db, `/artifacts/${appId}/public/data/prompts`);
+                const unsubscribe = onSnapshot(promptsRef, (querySnapshot) => {
+                    const promptList = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    if (promptList.length > 0) {
+                        setCurrentPrompt(promptList[0]);
+                    }
+                    setPrompts(promptList);
+                });
+                return () => unsubscribe();
+            }, [db, appId]);
+
+            const checkMyResponse = async () => {
+                if (!db || !user || !currentPrompt) return;
+                const responsesRef = collection(db, `/artifacts/${appId}/public/data/responses`);
+                const q = query(responsesRef);
+                const unsubscribe = onSnapshot(q, (querySnapshot) => {
+                    const responseList = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    const existingResponse = responseList.find(res => res.promptId === currentPrompt.id && res.studentId === user.uid);
+                    setMyResponse(existingResponse);
+                });
+                return () => unsubscribe();
+            };
+
+            useEffect(() => {
+                if (currentPrompt) {
+                    checkMyResponse();
+                }
+            }, [currentPrompt, db, user]);
+
+            const submitResponse = async (e) => {
+                e.preventDefault();
+                if (!responseText.trim() || !currentPrompt) return;
+
+                setIsLoading(true);
+
+                try {
+                    const evaluationPrompt = `
+                        아래 학생의 글을 읽고, 제시된 글감에 대해 얼마나 공감하고 있는지를 10점 만점의 점수로 평가하고 구체적인 코멘트를 작성해줘.
+
+                        [제시된 글감]
+                        ${currentPrompt.content}
+
+                        [학생의 글]
+                        ${responseText}
+
+                        AI 평가의 기준은 다음과 같아:
+                        1. 글감 속 인물의 감정이나 상황을 잘 이해했는가?
+                        2. 자신의 경험이나 생각을 통해 글감에 깊이 공감하고 있는가?
+                        3. 문장력이 뛰어나고 감정 표현이 풍부한가?
+
+                        응답은 반드시 JSON 형식으로 해줘. JSON 형식은 다음과 같아:
+                        {
+                            "score": [1에서 10 사이의 숫자],
+                            "comment": "[구체적인 평가 코멘트]"
+                        }
+                    `;
+
+                    const chatHistory = [];
+                    chatHistory.push({ role: "user", parts: [{ text: evaluationPrompt }] });
+
+                    const payload = {
+                        contents: chatHistory,
+                        generationConfig: {
+                            responseMimeType: "application/json",
+                            responseSchema: {
+                                type: "OBJECT",
+                                properties: {
+                                    "score": { "type": "NUMBER" },
+                                    "comment": { "type": "STRING" }
+                                },
+                                "propertyOrdering": ["score", "comment"]
+                            }
+                        }
+                    };
+
+                    const apiKey = "";
+                    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    const result = await response.json();
+                    let parsedEvaluation = null;
+                    if (result.candidates && result.candidates.length > 0 &&
+                        result.candidates[0].content && result.candidates[0].content.parts &&
+                        result.candidates[0].content.parts.length > 0) {
+                        const jsonText = result.candidates[0].content.parts[0].text;
+                        parsedEvaluation = JSON.parse(jsonText);
+                    } else {
+                        console.error("Invalid API response format:", result);
+                        parsedEvaluation = { score: 0, comment: "AI 평가에 실패했습니다." };
+                    }
+
+                    const responsesRef = collection(db, `/artifacts/${appId}/public/data/responses`);
+                    await addDoc(responsesRef, {
+                        promptId: currentPrompt.id,
+                        studentId: user.uid,
+                        studentName: user.displayName,
+                        text: responseText,
+                        evaluation: parsedEvaluation,
+                        date: new Date().getTime(),
+                    });
+
+                    setResponseText('');
+                } catch (error) {
+                    console.error("Error submitting response or calling API:", error);
+                } finally {
+                    setIsLoading(false);
+                }
+            };
+
+            return (
+                <div className="max-w-2xl mx-auto bg-white p-8 rounded-xl shadow-lg">
+                    <div className="flex justify-between items-center mb-6">
+                        <h1 className="text-3xl font-bold text-gray-800">{user?.displayName} 학생 대시보드</h1>
+                        <button
+                            onClick={handleLogout}
+                            className="bg-red-500 text-white font-bold py-2 px-4 rounded-lg hover:bg-red-600 transition-colors"
+                        >
+                            로그아웃
+                        </button>
+                    </div>
+
+                    <div className="border p-6 rounded-lg bg-gray-50 mb-8">
+                        <h2 className="text-2xl font-bold text-gray-700 mb-4">오늘의 글감</h2>
+                        {currentPrompt ? (
+                            <div>
+                                <h3 className="text-xl font-bold text-blue-600">{currentPrompt.title}</h3>
+                                <p className="mt-2 text-gray-700">{currentPrompt.content}</p>
+                            </div>
+                        ) : (
+                            <p className="text-gray-500">아직 등록된 글감이 없습니다.</p>
+                        )}
+                    </div>
+
+                    {currentPrompt && (
+                        <div className="border p-6 rounded-lg bg-gray-50">
+                            <h2 className="text-2xl font-bold text-gray-700 mb-4">나의 글쓰기</h2>
+                            {myResponse ? (
+                                <div>
+                                    <div className="p-4 bg-gray-100 rounded-lg">
+                                        <h3 className="font-semibold text-lg">내가 작성한 글</h3>
+                                        <p className="mt-1 text-gray-700">{myResponse.text}</p>
+                                    </div>
+                                    <div className="mt-4 p-4 bg-green-100 rounded-lg border-l-4 border-green-500">
+                                        <h3 className="font-bold text-green-700">AI 평가</h3>
+                                        <div className="mt-1">
+                                            <span className="font-semibold text-gray-800">공감 점수:</span> <span className="text-green-600 font-bold">{myResponse.evaluation?.score} / 10</span>
+                                        </div>
+                                        <p className="mt-1 text-sm text-gray-600">{myResponse.evaluation?.comment}</p>
+                                    </div>
+                                </div>
+                            ) : (
+                                <form onSubmit={submitResponse} className="space-y-4">
+                                    <textarea
+                                        value={responseText}
+                                        onChange={(e) => setResponseText(e.target.value)}
+                                        placeholder="글감을 읽고 공감하는 글을 작성해주세요."
+                                        rows="6"
+                                        className="w-full p-3 rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-400"
+                                        required
+                                    ></textarea>
+                                    <button
+                                        type="submit"
+                                        disabled={isLoading}
+                                        className="w-full bg-blue-500 text-white font-bold py-3 px-4 rounded-lg shadow-md hover:bg-blue-600 transition-colors disabled:opacity-50"
+                                    >
+                                        {isLoading ? '평가 중...' : '글 제출 및 AI 평가 받기'}
+                                    </button>
+                                </form>
+                            )}
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        ReactDOM.render(<App />, document.getElementById('root'));
+        // --- React Code End ---
+    </script>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, onAuthStateChanged, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, collection, onSnapshot, query, addDoc, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    </script>
+</body>
+</html>
